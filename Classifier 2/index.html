@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mobile AI Cam</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/image.min.js"></script>
+    <style>
+      :root {
+        --bg: #0f172a;
+        --panel: #111827;
+        --primary: #38bdf8;
+        --text: #e5e7eb;
+        --muted: #9ca3af;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(135deg, #020817, var(--bg));
+        color: var(--text);
+        font-family: Arial, Helvetica, sans-serif;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+      }
+
+      .app {
+        width: min(100%, 480px);
+        background: rgba(17, 24, 39, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 22px;
+        box-shadow: 0 25px 50px rgba(0, 0, 0, 0.35);
+        padding: 24px 20px 28px;
+        text-align: center;
+      }
+
+      h2 {
+        margin: 0 0 10px;
+        font-size: clamp(1.7rem, 4vw, 2.3rem);
+      }
+
+      .status {
+        color: var(--muted);
+        margin-bottom: 16px;
+        min-height: 24px;
+        font-size: 0.96rem;
+      }
+
+      button {
+        background: linear-gradient(135deg, var(--primary), #2563eb);
+        color: white;
+        border: none;
+        border-radius: 10px;
+        padding: 14px 22px;
+        font-size: 1rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.2s ease, opacity 0.2s ease;
+      }
+
+      button:hover {
+        transform: translateY(-1px);
+      }
+
+      button:active {
+        transform: translateY(0px);
+      }
+
+      #webcam-container {
+        width: 100%;
+        max-width: 320px;
+        height: 320px;
+        margin: 18px auto 8px;
+        border-radius: 18px;
+        overflow: hidden;
+        background: #000;
+        border: 1px solid rgba(56, 189, 248, 0.5);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #webcam-container canvas {
+        width: 100% !important;
+        height: 100% !important;
+        object-fit: cover;
+        display: block;
+      }
+
+      #label-container {
+        min-height: 80px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 12px;
+        font-size: 1.2rem;
+        font-weight: 700;
+      }
+
+      .prediction-name {
+        font-size: 1.4rem;
+      }
+
+      .prediction-score {
+        color: var(--primary);
+        font-size: 1.1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <h2>Real-Time Classifier</h2>
+      <div id="status" class="status">Ready to start</div>
+      <button type="button" id="start-btn">Start Camera</button>
+      <div id="webcam-container"></div>
+      <div id="label-container">Waiting for camera...</div>
+    </div>
+
+    <script>
+      const MODEL_URL = "https://teachablemachine.withgoogle.com/models/LIE1wnqWl/";
+      const modelURL = MODEL_URL + "model.json";
+      const metadataURL = MODEL_URL + "metadata.json";
+
+      let model = null;
+      let webcam = null;
+      let isRunning = false;
+      let animationFrameId = null;
+
+      const statusEl = document.getElementById("status");
+      const labelContainer = document.getElementById("label-container");
+      const startBtn = document.getElementById("start-btn");
+
+      function setStatus(message, isError = false) {
+        statusEl.textContent = message;
+        statusEl.style.color = isError ? "#fca5a5" : "#9ca3af";
+      }
+
+      function showPrediction(prediction) {
+        const top = prediction[0];
+        if (!top) {
+          labelContainer.innerHTML = "No prediction yet";
+          return;
+        }
+
+        labelContainer.innerHTML = `
+          <div class="prediction-name">${top.className}</div>
+          <div class="prediction-score">${(top.probability * 100).toFixed(1)}%</div>
+        `;
+      }
+
+      async function predict() {
+        if (!model || !webcam) return;
+
+        try {
+          const prediction = await model.predict(webcam.canvas);
+          prediction.sort((a, b) => b.probability - a.probability);
+          showPrediction(prediction);
+        } catch (error) {
+          setStatus("Prediction failed. Please reload the page.", true);
+          console.error(error);
+        }
+      }
+
+      async function loop() {
+        if (!isRunning || !webcam) return;
+
+        try {
+          webcam.update();
+          await predict();
+          animationFrameId = requestAnimationFrame(loop);
+        } catch (error) {
+          setStatus("Camera loop failed.", true);
+          console.error(error);
+        }
+      }
+
+      async function init() {
+        if (!window.tf || !window.tmImage) {
+          setStatus("AI libraries did not load. Check your internet connection or CDN access.", true);
+          return;
+        }
+
+        try {
+          startBtn.disabled = true;
+          startBtn.textContent = "Loading...";
+          setStatus("Loading model...");
+          labelContainer.textContent = "Loading model...";
+
+          await tf.ready();
+          model = await tmImage.load(modelURL, metadataURL);
+
+          webcam = new tmImage.Webcam(320, 320, true);
+          const container = document.getElementById("webcam-container");
+          container.innerHTML = "";
+          container.appendChild(webcam.canvas);
+
+          await webcam.setup({ facingMode: "environment" });
+          await webcam.play();
+
+          isRunning = true;
+          setStatus("Camera ready. Detecting...");
+          requestAnimationFrame(loop);
+        } catch (error) {
+          setStatus("Unable to start camera or load model. Check browser permissions and the model URL.", true);
+          console.error(error);
+        } finally {
+          startBtn.disabled = false;
+          startBtn.textContent = "Restart Camera";
+        }
+      }
+
+      startBtn.addEventListener("click", () => {
+        if (animationFrameId) {
+          cancelAnimationFrame(animationFrameId);
+        }
+
+        if (webcam) {
+          webcam.stop();
+        }
+
+        isRunning = false;
+        model = null;
+        webcam = null;
+
+        init();
+      });
+    </script>
+  </body>
+</html>
